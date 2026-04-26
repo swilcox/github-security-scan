@@ -1,0 +1,23 @@
+# GitHub Security Scan - Repository Configuration
+#
+# Copy this file to `repos.yml` and edit to list the repositories you want
+# to scan. Repos are organized into named groups; pass `--group <name>` to
+# scan a single group, or run with no group to scan everything.
+#
+# Format:
+#   group_name:
+#     - owner/repo
+#     - owner/repo
+
+personal:
+  - octocat/hello-world
+  - octocat/spoon-knife
+
+work:
+  - my-org/api-service
+  - my-org/web-frontend
+  - my-org/infrastructure
+
+oss:
+  - my-username/my-library
+  - my-username/my-cli-tool
