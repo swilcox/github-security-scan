@@ -99,10 +99,7 @@ def format_counts(counts):
 SEPARATOR = color("─" * 72, DIM)
 
 
-def print_repo(repo, dependabot, code_scanning, secret_scanning):
-    total_issues = 0
-
-    # Dependabot
+def summarize_repo(repo, dependabot, code_scanning, secret_scanning):
     dep_ok = dependabot is not None
     dep_alerts = dependabot if dep_ok else []
     dep_counts = severity_summary(
@@ -120,15 +117,40 @@ def print_repo(repo, dependabot, code_scanning, secret_scanning):
         lambda a: (a.get("rule") or {}).get("security_severity_level", "low").lower(),
     )
 
-    # Secret scanning
     ss_ok = secret_scanning is not None
     ss_alerts = secret_scanning if ss_ok else []
     ss_count = len(ss_alerts)
 
     total_issues = sum(dep_counts.values()) + sum(cs_counts.values()) + ss_count
 
-    # Header
-    if total_issues == 0 and dep_ok:
+    return {
+        "repo": repo,
+        "total_open_alerts": total_issues,
+        "dependabot": {
+            "ok": dep_ok,
+            "open_alerts": len(dep_alerts),
+            "severity": dep_counts,
+        },
+        "code_scanning": {
+            "ok": cs_ok,
+            "open_alerts": len(cs_alerts),
+            "severity": cs_counts,
+        },
+        "secret_scanning": {
+            "ok": ss_ok,
+            "open_alerts": ss_count,
+        },
+    }
+
+
+def print_repo(summary):
+    repo = summary["repo"]
+    total_issues = summary["total_open_alerts"]
+    dependabot = summary["dependabot"]
+    code_scanning = summary["code_scanning"]
+    secret_scanning = summary["secret_scanning"]
+
+    if total_issues == 0 and dependabot["ok"]:
         status = color("✔ clean", GREEN)
     elif total_issues > 0:
         status = color(f"⚠ {total_issues} alert{'s' if total_issues != 1 else ''}", RED)
@@ -139,27 +161,28 @@ def print_repo(repo, dependabot, code_scanning, secret_scanning):
     print(SEPARATOR)
 
     # Dependabot
-    if not dep_ok:
+    if not dependabot["ok"]:
         print(f"  {'Dependabot':<20} {color('not enabled / no access', DIM)}")
-    elif not dep_alerts:
+    elif dependabot["open_alerts"] == 0:
         print(f"  {'Dependabot':<20} {color('no open alerts', GREEN)}")
     else:
-        print(f"  {'Dependabot':<20} {format_counts(dep_counts)}")
+        print(f"  {'Dependabot':<20} {format_counts(dependabot['severity'])}")
 
     # Code scanning
-    if not cs_ok:
+    if not code_scanning["ok"]:
         print(f"  {'Code scanning':<20} {color('not enabled / no access', DIM)}")
-    elif not cs_alerts:
+    elif code_scanning["open_alerts"] == 0:
         print(f"  {'Code scanning':<20} {color('no open alerts', GREEN)}")
     else:
-        print(f"  {'Code scanning':<20} {format_counts(cs_counts)}")
+        print(f"  {'Code scanning':<20} {format_counts(code_scanning['severity'])}")
 
     # Secret scanning
-    if not ss_ok:
+    if not secret_scanning["ok"]:
         print(f"  {'Secret scanning':<20} {color('not enabled / no access', DIM)}")
-    elif not ss_alerts:
+    elif secret_scanning["open_alerts"] == 0:
         print(f"  {'Secret scanning':<20} {color('no open alerts', GREEN)}")
     else:
+        ss_count = secret_scanning["open_alerts"]
         lbl = f"{ss_count} exposed secret{'s' if ss_count != 1 else ''}"
         print(f"  {'Secret scanning':<20} {color(lbl, RED)}")
 
@@ -205,6 +228,10 @@ def resolve_repos(config, group=None):
     return result
 
 
+def output_json(payload):
+    print(json.dumps(payload, indent=2, sort_keys=True))
+
+
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 
@@ -227,10 +254,22 @@ def main():
         help="List available groups and exit",
     )
     args = parser.parse_args()
+    json_output = not sys.stdout.isatty()
 
     config = load_config(args.config)
 
     if args.list_groups:
+        if json_output:
+            output_json(
+                {
+                    "groups": [
+                        {"name": name, "repo_count": len(repos), "repos": repos}
+                        for name, repos in config.items()
+                    ]
+                }
+            )
+            return
+
         for name, repos in config.items():
             print(f"{color(name, CYAN)} ({len(repos)} repo{'s' if len(repos) != 1 else ''})")
             for r in repos:
@@ -240,25 +279,41 @@ def main():
     repos = resolve_repos(config, args.group)
     group_label = args.group or "all"
 
-    print(
-        f"\n{BOLD}GitHub Security Scan{RESET}  "
-        f"{DIM}group={group_label}  repos={len(repos)}{RESET}"
-    )
-    print(color("═" * 72, DIM))
+    if not json_output:
+        print(
+            f"\n{BOLD}GitHub Security Scan{RESET}  "
+            f"{DIM}group={group_label}  repos={len(repos)}{RESET}"
+        )
+        print(color("═" * 72, DIM))
 
     total = 0
+    summaries = []
     for repo in repos:
         dep = fetch_dependabot_alerts(repo)
         cs = fetch_code_scanning_alerts(repo)
         ss = fetch_secret_scanning_alerts(repo)
-        total += print_repo(repo, dep, cs, ss)
+        summary = summarize_repo(repo, dep, cs, ss)
+        summaries.append(summary)
+        total += summary["total_open_alerts"]
+        if not json_output:
+            print_repo(summary)
 
-    print(f"\n{color('═' * 72, DIM)}")
-    if total == 0:
-        print(color("  All clear — no open security alerts found.", GREEN))
+    if json_output:
+        output_json(
+            {
+                "group": group_label,
+                "repo_count": len(repos),
+                "total_open_alerts": total,
+                "repositories": summaries,
+            }
+        )
     else:
-        print(color(f"  Total open alerts: {total}", RED))
-    print()
+        print(f"\n{color('═' * 72, DIM)}")
+        if total == 0:
+            print(color("  All clear — no open security alerts found.", GREEN))
+        else:
+            print(color(f"  Total open alerts: {total}", RED))
+        print()
 
 
 if __name__ == "__main__":

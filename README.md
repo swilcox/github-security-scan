@@ -64,8 +64,14 @@ uv run gh-security-scan --config /path/to/other.yml
 
 # List available groups
 uv run gh-security-scan --list-groups
+
+# Write machine-readable JSON when stdout is piped or redirected
+uv run gh-security-scan --group personal | jq .
 ```
 
 The exit output shows a per-repo breakdown plus a total of open alerts.
 Repositories where an alert API is not enabled or not accessible are marked
 "not enabled / no access" rather than treated as errors.
+
+When stdout is connected to a terminal, output is a colorized summary. When
+stdout is piped or redirected, output is JSON.
